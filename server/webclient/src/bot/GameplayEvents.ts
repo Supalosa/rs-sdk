@@ -1,11 +1,17 @@
 import type ClientEntity from '#/dash3d/ClientEntity.js';
 import type ClientNpc from '#/dash3d/ClientNpc.js';
-import type { GameplayEvent, GameplayEventObserver, GameplayLootItem, GameplayTile } from '../../../../sdk/gameplay-events.js';
+import type {
+    GameplayEvent, GameplayEventObserver, GameplayInterfaceChange, GameplayLootItem, GameplayTile
+} from '../../../../sdk/gameplay-events.js';
 
 export interface GameplayEventState {
     player: ClientEntity | null;
     hp?: number;
+    interfaces?: GameplayInterfaces;
 }
+
+type InterfaceWindow = Omit<GameplayInterfaceChange, 'surface' | 'change'> & { page?: string };
+export type GameplayInterfaces = Partial<Record<GameplayInterfaceChange['surface'], InterfaceWindow>>;
 
 type TargetDeath = Omit<Extract<GameplayEvent, { type: 'npc.target_died' }>, 'tick' | 'sequence' | 'type'>;
 interface LootWindow {
@@ -29,6 +35,7 @@ export class GameplayEvents {
     ).join('');
     private player: ClientEntity | null = null;
     private hp?: number;
+    private interfaces?: GameplayInterfaces;
     private sequence = 0;
     private published = 0;
     private tick = 0;
@@ -48,11 +55,12 @@ export class GameplayEvents {
 
     constructor(
         private readonly publish: GameplayEventObserver,
-        { player, hp }: GameplayEventState,
+        { player, hp, interfaces }: GameplayEventState,
         private readonly itemName?: (id: number) => string | null | undefined
     ) {
         this.watch(player);
         this.hp = player ? hp : undefined;
+        this.interfaces = player ? interfaces : undefined;
     }
 
     private watch(player: ClientEntity | null): void {
@@ -60,6 +68,7 @@ export class GameplayEvents {
         if (this.player) this.player.onHitmark = undefined;
         this.player = player;
         this.hp = undefined;
+        this.interfaces = undefined;
         if (player) player.onHitmark = this.onHit;
     }
 
@@ -141,7 +150,26 @@ export class GameplayEvents {
         }
     }
 
-    observe(tick: number, { player, hp }: GameplayEventState): void {
+    private collectInterfaceEvents(tick: number, current: GameplayInterfaces | undefined, events: GameplayEvent[]): void {
+        const previous = this.interfaces;
+        this.interfaces = current;
+        if (!previous || !current || previous === current) return;
+        for (const surface of ['dialog', 'modal'] as const) {
+            const before = previous[surface];
+            const after = current[surface];
+            if (before?.interfaceId === after?.interfaceId && before?.sideInterfaceId === after?.sideInterfaceId &&
+                before?.page === after?.page && before?.numberInput === after?.numberInput && before?.kind === after?.kind) {
+                continue;
+            }
+            const state = after ?? before;
+            if (!state) continue;
+            const { page: _page, ...window } = state;
+            const change = !before ? 'opened' : !after ? 'closed' : 'updated';
+            events.push({ type: 'interface.changed', tick, sequence: ++this.sequence, surface, change, ...window });
+        }
+    }
+
+    observe(tick: number, { player, hp, interfaces }: GameplayEventState): void {
         this.tick = tick;
         this.watch(player);
         const died = player && hp === 0 && this.hp !== undefined && this.hp > 0;
@@ -151,6 +179,7 @@ export class GameplayEvents {
         this.hits = [];
         if (died) events.push({ type: 'player.died', tick, sequence: ++this.sequence });
         this.collectCombatEvents(tick, events);
+        this.collectInterfaceEvents(tick, player ? interfaces : undefined, events);
         if (this.sequence === this.published) return;
         let start = 0;
         for (; start + 64 < events.length; start += 64) {

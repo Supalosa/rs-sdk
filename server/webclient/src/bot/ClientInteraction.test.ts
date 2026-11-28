@@ -104,13 +104,14 @@ function defineComponent(id: number, com: Record<string, unknown>): void {
 // packet writers without a game connection or downloaded interface archive.
 for (const kind of ['browser', 'lite'] as const) {
     describe(`${kind} guarded dialogue clicks`, () => {
-        function fixture() {
+        function fixture(setup?: () => void) {
             defineComponent(9200, { children: [9201, 9202], text: 'First question' });
             defineComponent(9201, { buttonType: BUTTON_OK, buttonText: 'Select', text: 'Yes' });
             defineComponent(9202, { buttonType: BUTTON_OK, buttonText: 'Select', text: 'No' });
             defineComponent(9210, { children: [9211], text: 'Second question' });
             defineComponent(9211, { buttonType: BUTTON_OK, buttonText: 'Select', text: 'Destroy item' });
             defineComponent(9220, { text: 'Unrelated sidebar text', layerId: -1 });
+            setup?.();
             const out = new Packet(new Uint8Array(64));
             let client: any;
             if (kind === 'lite') {
@@ -134,11 +135,12 @@ for (const kind of ['browser', 'lite'] as const) {
                 if (kind === 'lite') client.activate();
                 return (collector as any).collectDialogState();
             };
-            const receive = async (opcode: number, id: number, text?: string | boolean) => {
+            const receive = async (opcode: number, id?: number, text?: string | boolean | number) => {
                 const body = new Packet(new Uint8Array(128));
-                body.p2(id);
+                if (id !== undefined) body.p2(id);
                 if (typeof text === 'string') body.pjstr(text);
                 else if (typeof text === 'boolean') body.p1(text ? 1 : 0);
+                else if (typeof text === 'number') body.p2(text);
                 const size = body.pos;
                 body.pos = 0;
                 if (kind === 'lite') {
@@ -148,7 +150,7 @@ for (const kind of ['browser', 'lite'] as const) {
                     client.psize = size;
                     client.in = new Packet(new Uint8Array(128));
                     client.stream = {
-                        available: size,
+                        available: Math.max(1, size),
                         async readBytes(dst: Uint8Array, offset: number, length: number) {
                             dst.set(body.data.subarray(0, length), offset);
                         }
@@ -167,6 +169,52 @@ for (const kind of ['browser', 'lite'] as const) {
             };
             return { client, out, receive, snapshot, choose, executor };
         }
+
+        test('publishes dialog pages and modal transitions without text or duplicate ticks', async () => {
+            const f = fixture(() => {
+                defineComponent(4882, { children: [4883], text: 'NPC dialogue' });
+                defineComponent(4883, { text: 'First page' });
+                defineComponent(6247, { children: [6248] });
+                defineComponent(6248, { text: 'Congratulations' });
+                defineComponent(3901, { text: 'First shop' });
+            });
+            f.client.ingame = true;
+            f.client.localPlayer = new ClientPlayer();
+            f.client.statBaseLevel ??= new Int32Array(24);
+            f.client.statEffectiveLevel ??= new Int32Array(24);
+            const events: import('../../../../sdk/gameplay-events.js').GameplayEvent[] = [];
+            const state = () => f.client.getGameplayEventState();
+            const gameplay = new GameplayEvents(batch => { events.push(...batch.events); }, state());
+            await f.receive(ServerProt.IF_OPENCHAT, 4882);
+            gameplay.observe(1, state());
+            gameplay.observe(2, state());
+            await f.receive(ServerProt.IF_SETTEXT, 9220, 'Unrelated update');
+            gameplay.observe(3, state());
+            await f.receive(ServerProt.IF_SETTEXT, 4883, 'Second NPC page');
+            gameplay.observe(4, state());
+            await f.receive(ServerProt.IF_OPENCHAT, 6247);
+            gameplay.observe(5, state());
+            await f.receive(ServerProt.IF_OPENMAIN_SIDE, 3824, 3822);
+            gameplay.observe(6, state());
+            await f.receive(ServerProt.IF_SETTEXT, 3901, 'Second shop');
+            gameplay.observe(7, state());
+            await f.receive(ServerProt.P_COUNTDIALOG);
+            gameplay.observe(8, state());
+            await f.receive(ServerProt.IF_CLOSE);
+            gameplay.observe(9, state());
+            expect(events).toEqual([
+                { type: 'interface.changed', tick: 1, sequence: 1, surface: 'dialog', change: 'opened', kind: 'npc_dialog', interfaceId: 4882 },
+                { type: 'interface.changed', tick: 4, sequence: 2, surface: 'dialog', change: 'updated', kind: 'npc_dialog', interfaceId: 4882 },
+                { type: 'interface.changed', tick: 5, sequence: 3, surface: 'dialog', change: 'updated', kind: 'level_up', interfaceId: 6247 },
+                { type: 'interface.changed', tick: 6, sequence: 4, surface: 'dialog', change: 'closed', kind: 'level_up', interfaceId: 6247 },
+                { type: 'interface.changed', tick: 6, sequence: 5, surface: 'modal', change: 'opened', kind: 'shop', interfaceId: 3824, sideInterfaceId: 3822 },
+                { type: 'interface.changed', tick: 7, sequence: 6, surface: 'modal', change: 'updated', kind: 'shop', interfaceId: 3824, sideInterfaceId: 3822 },
+                { type: 'interface.changed', tick: 8, sequence: 7, surface: 'dialog', change: 'opened', kind: 'number_input', interfaceId: null, numberInput: true },
+                { type: 'interface.changed', tick: 9, sequence: 8, surface: 'dialog', change: 'closed', kind: 'number_input', interfaceId: null, numberInput: true },
+                { type: 'interface.changed', tick: 9, sequence: 9, surface: 'modal', change: 'closed', kind: 'shop', interfaceId: 3824, sideInterfaceId: 3822 }
+            ]);
+            gameplay.close();
+        });
 
         test('unchanged page sends the selected IF_BUTTON component', async () => {
             const f = fixture();

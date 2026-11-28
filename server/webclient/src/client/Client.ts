@@ -91,6 +91,7 @@ const ENABLE_BOT_SDK = process.env.ENABLE_BOT_SDK === 'true';
 import * as BotSDKModule from '#/bot/index.js';
 import type { BotOverlayOptions } from '#/bot/BotOverlay.js';
 import type { GameplayEvents, GameplayEventState } from '#/bot/GameplayEvents.js';
+import { gameplayInterfaces } from '#/bot/gameplay-interfaces.js';
 const BotOverlay = ENABLE_BOT_SDK ? BotSDKModule.BotOverlay : null;
 
 const CLIENT_VERSION = 289;
@@ -14780,7 +14781,10 @@ export class Client extends GameShell {
     getGameplayEventState(): GameplayEventState {
         return {
             player: this.ingame ? this.localPlayer : null,
-            hp: this.statBaseLevel[3] > 0 ? this.statEffectiveLevel[3] : undefined
+            hp: this.statBaseLevel[3] > 0 ? this.statEffectiveLevel[3] : undefined,
+            interfaces: this.ingame
+                ? gameplayInterfaces(this, this.chatModalId, this.mainModalId, this.sideModalId, this.dialogInputOpen)
+                : undefined
         };
     }
 

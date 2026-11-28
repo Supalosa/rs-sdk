@@ -13,6 +13,7 @@
 
 import IfType from '#/config/IfType.js';
 import type { GameplayEvents } from '#/bot/GameplayEvents.js';
+import { gameplayInterfaces } from '#/bot/gameplay-interfaces.js';
 import { setSpecialAttack } from '#/bot/SpecialAttack.js';
 import type { ActionResult } from '#/bot/ActionExecutor.js';
 import LocType from '#/config/LocType.js';
@@ -467,9 +468,14 @@ export class LiteClient {
     }
 
     getGameplayEventState() {
+        const connected = this.isInGame();
+        if (connected) this.activate();
         return {
-            player: this.isInGame() ? this.localPlayer : null,
-            hp: this.statBaseLevel[3] > 0 ? this.statEffectiveLevel[3] : undefined
+            player: connected ? this.localPlayer : null,
+            hp: this.statBaseLevel[3] > 0 ? this.statEffectiveLevel[3] : undefined,
+            interfaces: connected
+                ? gameplayInterfaces(this, this.chatModalId, this.mainModalId, this.sideModalId, this.dialogInputOpen)
+                : undefined
         };
     }
 
