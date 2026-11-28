@@ -17,7 +17,7 @@ import { LoginError, OutdatedClientError } from './net/GameConnection.js';
 import { startSession, type SessionOptions } from './session.js';
 import { FAST_KBD_RUNTIME_MODE } from './fast-kbd.js';
 
-export interface LiteRunnerOptions extends Pick<LiteGatewayOptions, 'onState' | 'testClock'> {
+export interface LiteRunnerOptions extends Pick<LiteGatewayOptions, 'onState' | 'onGameplayEvents' | 'testClock'> {
     session?: Pick<SessionOptions, 'bankClientGeneration' | 'secured' | 'cacheDir'>;
     onLogin?: (username: string) => void | Promise<void>;
     onLoginError?: (error: LoginError, username: string) => number | undefined | Promise<number | undefined>;
@@ -88,6 +88,7 @@ export async function runLiteGateway(botName: string, options: LiteRunnerOptions
         runner = new LiteGatewayRunner(session, gatewayUrl, {
             fastKbdAttackEnabled,
             onState: options.onState,
+            onGameplayEvents: options.onGameplayEvents,
             testClock: options.testClock
         });
         runner.connect();

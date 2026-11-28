@@ -25,6 +25,8 @@ export default abstract class ClientEntity extends ModelSource {
     damageValues: Int32Array = new Int32Array(4);
     damageTypes: Int32Array = new Int32Array(4);
     damageCycles: Int32Array = new Int32Array(4);
+    /** Opt-in local-player observer, called before the bounded display slots. */
+    declare onHitmark?: (damage: number) => void;
     health: number = 0;
     totalHealth: number = 0;
     faceEntity: number = -1;
@@ -150,6 +152,7 @@ export default abstract class ClientEntity extends ModelSource {
     }
 
     addHitmark(loopCycle: number, type: number, value: number) {
+        this.onHitmark?.(value);
         for (let i = 0; i < 4; i++) {
             if (this.damageCycles[i] <= loopCycle) {
                 this.damageValues[i] = value;

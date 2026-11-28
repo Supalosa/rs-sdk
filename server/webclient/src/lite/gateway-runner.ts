@@ -1,4 +1,6 @@
 import type { LiteSession } from './session.js';
+import type { GameplayEventObserver } from '../../../../sdk/gameplay-events.js';
+import { GameplayEvents } from '#/bot/GameplayEvents.js';
 import type { ActionResult } from '#/bot/ActionExecutor.js';
 import { tradeTrace, tradeTraceAction, tradeTraceState } from '../../../../sdk/trade-diagnostics.js';
 import { installClientTestClock, type TestClockOptions } from './test-clock.js';
@@ -18,12 +20,14 @@ const RECONNECT_MS = 3000;
 export interface LiteGatewayOptions {
     fastKbdAttackEnabled?: boolean;
     onState?: (state: BotWorldState) => void;
+    onGameplayEvents?: GameplayEventObserver;
     testClock?: TestClockOptions;
 }
 
 export class LiteGatewayRunner {
     private client: LiteClient;
     private testClock: ReturnType<typeof installClientTestClock>;
+    private gameplayEvents?: GameplayEvents;
     private actionQueue = new BotActionQueue();
     private waitTicks = 0;
     private serverTick = 0;
@@ -50,6 +54,12 @@ export class LiteGatewayRunner {
         private readonly options: LiteGatewayOptions = {},
     ) {
         this.client = session.client;
+        if (options.onGameplayEvents) {
+            this.gameplayEvents = new GameplayEvents(
+                options.onGameplayEvents, this.client.getGameplayEventState(), id => this.client.getGameplayItemName(id)
+            );
+            this.client.gameplayEvents = this.gameplayEvents;
+        }
         this.testClock = installClientTestClock(
             this.client,
             () => this.client.collectBotState(this.serverTick),
@@ -60,6 +70,7 @@ export class LiteGatewayRunner {
         // activates this bot's interface table first - see LiteClient.activate.
         this.client.setOnGameTickCallback(() => {
             this.serverTick++;
+            this.gameplayEvents?.observe(this.serverTick, this.client.getGameplayEventState());
             // Reuse the previous authoritative one-item policy snapshot and
             // probe the newly decoded raw NPC table before full state
             // collection. This puts KBD op2 ahead of reachability, nearby
@@ -143,6 +154,8 @@ export class LiteGatewayRunner {
 
     stop(): void {
         this.preventReconnect = true;
+        this.gameplayEvents?.close();
+        this.client.gameplayEvents = undefined;
         if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
         if (this.tickTimer) clearInterval(this.tickTimer);
         this.ws?.close();

@@ -10,6 +10,8 @@ import { GatewayConnection, type GatewayMessageHandler } from './GatewayConnecti
 import { OverlayUI } from './OverlayUI.js';
 import { BotActionQueue, type QueuedBotAction } from './ActionQueue.js';
 import type { ActionResult } from './ActionExecutor.js';
+import type { GameplayEventObserver } from '../../../../sdk/gameplay-events.js';
+import { GameplayEvents } from './GameplayEvents.js';
 
 // Global instance reference (set when overlay is created)
 let globalBotOverlay: BotOverlay | null = null;
@@ -21,6 +23,7 @@ export function getBotOverlay(): BotOverlay | null {
 export interface BotOverlayOptions {
     gatewayUrl?: string;
     onState?: (state: BotWorldState) => void | Promise<void>;
+    onGameplayEvents?: GameplayEventObserver;
 }
 
 export class BotOverlay implements GatewayMessageHandler {
@@ -29,6 +32,7 @@ export class BotOverlay implements GatewayMessageHandler {
     private executor: ActionExecutor;
     private gateway: GatewayConnection;
     private ui: OverlayUI;
+    private gameplayEvents?: GameplayEvents;
 
     // Action state
     private actionQueue = new BotActionQueue();
@@ -44,6 +48,12 @@ export class BotOverlay implements GatewayMessageHandler {
     constructor(client: Client, private readonly options: BotOverlayOptions = {}) {
         this.client = client;
         this.collector = new BotStateCollector(client);
+        if (options.onGameplayEvents) {
+            this.gameplayEvents = new GameplayEvents(
+                options.onGameplayEvents, client.getGameplayEventState(), id => client.getGameplayItemName(id)
+            );
+            client.gameplayEvents = this.gameplayEvents;
+        }
         this.executor = new ActionExecutor(client);
         this.gateway = new GatewayConnection(
             this,
@@ -85,6 +95,7 @@ export class BotOverlay implements GatewayMessageHandler {
     // Called when server tick is received (PLAYER_INFO packet processed)
     private onGameTick(): void {
         this.serverTick++;
+        this.gameplayEvents?.observe(this.serverTick, this.client.getGameplayEventState());
         this.sendState();
     }
 
@@ -393,6 +404,8 @@ export class BotOverlay implements GatewayMessageHandler {
 
     destroy(): void {
         this.gateway.disconnect();
+        this.gameplayEvents?.close();
+        this.client.gameplayEvents = undefined;
 
         // Clean up callbacks
         (this.client as any).setOnGameTickCallback(null);

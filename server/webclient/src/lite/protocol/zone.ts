@@ -46,6 +46,7 @@ export function zonePacket(c: LiteClient, buf: Packet, opcode: number): void {
                     c.groundObj[level][x][z] = new LinkList();
                 }
                 c.groundObj[level][x][z]?.push(new ClientObj(type, count));
+                c.gameplayEvents?.observeGroundItem(c.mapBuildBaseX + x, c.mapBuildBaseZ + z, level, type, count);
             }
             return;
         }
@@ -79,6 +80,7 @@ export function zonePacket(c: LiteClient, buf: Packet, opcode: number): void {
                     for (let obj = objs.head(); obj !== null; obj = objs.next()) {
                         if (obj.id === (type & 0x7fff) && obj.count === oldCount) {
                             obj.count = count;
+                            c.gameplayEvents?.observeGroundItem(c.mapBuildBaseX + x, c.mapBuildBaseZ + z, level, obj.id, count - oldCount);
                             break;
                         }
                     }

@@ -12,6 +12,7 @@
 // draw a click marker - see ActionExecutor.test.ts, which stubs them the same way).
 
 import IfType from '#/config/IfType.js';
+import type { GameplayEvents } from '#/bot/GameplayEvents.js';
 import { setSpecialAttack } from '#/bot/SpecialAttack.js';
 import type { ActionResult } from '#/bot/ActionExecutor.js';
 import LocType from '#/config/LocType.js';
@@ -215,6 +216,7 @@ export class LiteClient {
     private readonly loginPass: string;
     private readonly maxMessageLength: number;
     private onGameTickCallback: (() => void) | null = null;
+    gameplayEvents?: GameplayEvents;
     private loggedOut = false;
     private collector: BotStateCollector | null = null;
     private executor: ActionExecutor | null = null;
@@ -462,6 +464,13 @@ export class LiteClient {
 
     isInGame(): boolean {
         return this.ingame && !this.conn.isClosed;
+    }
+
+    getGameplayEventState() {
+        return {
+            player: this.isInGame() ? this.localPlayer : null,
+            hp: this.statBaseLevel[3] > 0 ? this.statEffectiveLevel[3] : undefined
+        };
     }
 
     /** True once the server sent LOGOUT, as opposed to the socket simply dying. */
@@ -737,6 +746,10 @@ export class LiteClient {
 
     objType(id: number): ObjType {
         return ObjType.list(id);
+    }
+
+    getGameplayItemName(id: number): string | null {
+        return ObjType.idx && id < ObjType.numDefinitions ? ObjType.list(id).name : null;
     }
 
     npcType(id: number): NpcType {

@@ -486,12 +486,14 @@ function getNpcPosNewVis(c: LiteClient, buf: Packet, size: number): void {
 
 function getNpcPosExtended(c: LiteClient, buf: Packet): void {
     for (let i = 0; i < c.entityUpdateCount; i++) {
-        const npc = c.npc[c.entityUpdateIds[i]];
+        const index = c.entityUpdateIds[i];
+        const npc = c.npc[index];
         if (!npc) {
             continue;
         }
 
         const mask = buf.g1();
+        const previousFace = npc.faceEntity;
 
         if ((mask & NpcUpdate.HITMARK2) !== 0) {
             const damage = buf.g1();
@@ -562,6 +564,10 @@ function getNpcPosExtended(c: LiteClient, buf: Packet): void {
             npc.faceSquareX = buf.g2();
             npc.faceSquareZ = buf.g2();
         }
+        c.gameplayEvents?.observeNpc(
+            npc, index, (mask & (NpcUpdate.HITMARK | NpcUpdate.HITMARK2)) !== 0, previousFace,
+            c.localPlayer, c.selfSlot, c.mapBuildBaseX, c.mapBuildBaseZ, c.minusedlevel
+        );
     }
 }
 

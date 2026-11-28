@@ -556,6 +556,7 @@ export function dispatch(c: LiteClient, opcode: number, buf: Packet, psize: numb
             // the browser indexes groundObj/locChanges with it directly.
             c.zoneUpdateX = buf.g1();
             c.zoneUpdateZ = buf.g1();
+            c.gameplayEvents?.resetGroundZone(c.mapBuildBaseX + c.zoneUpdateX, c.mapBuildBaseZ + c.zoneUpdateZ, c.minusedlevel);
             for (let x = c.zoneUpdateX; x < c.zoneUpdateX + 8; x++) {
                 for (let z = c.zoneUpdateZ; z < c.zoneUpdateZ + 8; z++) {
                     if (x >= 0 && z >= 0 && x < BuildArea.SIZE && z < BuildArea.SIZE) {

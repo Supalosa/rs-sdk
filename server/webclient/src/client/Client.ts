@@ -90,6 +90,7 @@ const ENABLE_BOT_SDK = process.env.ENABLE_BOT_SDK === 'true';
 // Conditional Bot SDK import - will be tree-shaken in standard build
 import * as BotSDKModule from '#/bot/index.js';
 import type { BotOverlayOptions } from '#/bot/BotOverlay.js';
+import type { GameplayEvents, GameplayEventState } from '#/bot/GameplayEvents.js';
 const BotOverlay = ENABLE_BOT_SDK ? BotSDKModule.BotOverlay : null;
 
 const CLIENT_VERSION = 289;
@@ -677,6 +678,7 @@ export class Client extends GameShell {
 
     // rs-sdk: Callback fired when a game tick is received (PLAYER_INFO packet processed)
     private onGameTickCallback: (() => void) | null = null;
+    gameplayEvents?: GameplayEvents;
 
     // rs-sdk: Adaptive tick speed: measures real server tick interval to scale client movement
     private lastTickTime: number = 0;
@@ -9830,6 +9832,9 @@ export class Client extends GameShell {
             if (this.ptype === ServerProt.UPDATE_ZONE_FULL_FOLLOWS) {
                 this.zoneUpdateX = this.in.g1();
                 this.zoneUpdateZ = this.in.g1();
+                this.gameplayEvents?.resetGroundZone(
+                    this.mapBuildBaseX + this.zoneUpdateX, this.mapBuildBaseZ + this.zoneUpdateZ, this.minusedlevel
+                );
 
                 for (let x: number = this.zoneUpdateX; x < this.zoneUpdateX + 8; x++) {
                     for (let z: number = this.zoneUpdateZ; z < this.zoneUpdateZ + 8; z++) {
@@ -9991,6 +9996,9 @@ export class Client extends GameShell {
                 }
 
                 this.groundObj[this.minusedlevel][x][z]?.push(obj);
+                this.gameplayEvents?.observeGroundItem(
+                    this.mapBuildBaseX + x, this.mapBuildBaseZ + z, this.minusedlevel, type, count
+                );
                 this.showObject(x, z);
             }
         } else if (opcode === ServerProt.OBJ_DEL) {
@@ -10140,6 +10148,9 @@ export class Client extends GameShell {
                     for (let obj = objs.head(); obj !== null; obj = objs.next()) {
                         if (obj.id === (type & 0x7fff) && obj.count === ocount) {
                             obj.count = count;
+                            this.gameplayEvents?.observeGroundItem(
+                                this.mapBuildBaseX + x, this.mapBuildBaseZ + z, this.minusedlevel, obj.id, count - ocount
+                            );
                             break;
                         }
                     }
@@ -10909,6 +10920,7 @@ export class Client extends GameShell {
                 throw new Error();
             }
 
+            const previousFace = npc.faceEntity;
             if ((mask & NpcUpdate.HITMARK2) !== 0) {
                 const damage = buf.g1();
                 const damageType = buf.g1();
@@ -11006,6 +11018,10 @@ export class Client extends GameShell {
                 npc.faceSquareX = buf.g2();
                 npc.faceSquareZ = buf.g2();
             }
+            this.gameplayEvents?.observeNpc(
+                npc, id, (mask & (NpcUpdate.HITMARK | NpcUpdate.HITMARK2)) !== 0, previousFace,
+                this.localPlayer, this.selfSlot, this.mapBuildBaseX, this.mapBuildBaseZ, this.minusedlevel
+            );
         }
     }
 
@@ -14759,6 +14775,17 @@ export class Client extends GameShell {
 
     getLastLoginResponse(): number | undefined {
         return this.lastLoginResponse;
+    }
+
+    getGameplayEventState(): GameplayEventState {
+        return {
+            player: this.ingame ? this.localPlayer : null,
+            hp: this.statBaseLevel[3] > 0 ? this.statEffectiveLevel[3] : undefined
+        };
+    }
+
+    getGameplayItemName(id: number): string | null {
+        return ObjType.idx && id < ObjType.numDefinitions ? ObjType.list(id).name : null;
     }
 
     /**

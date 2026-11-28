@@ -81,9 +81,12 @@ const { default: ObjType } = await import('#/config/ObjType.js');
 const { default: IfType } = await import('#/config/IfType.js');
 const { default: Packet } = await import('#/io/Packet.js');
 const { default: ClientPlayer, PlayerUpdate } = await import('#/dash3d/ClientPlayer.js');
+const { default: ClientNpc, NpcUpdate } = await import('#/dash3d/ClientNpc.js');
+const { default: LinkList } = await import('#/datastruct/LinkList.js');
 const { ActionExecutor } = await import('./ActionExecutor.js');
 const { BotStateCollector } = await import('./StateCollector.js');
 const { BotOverlay } = await import('./BotOverlay.js');
+const { GameplayEvents } = await import('./GameplayEvents.js');
 const { LiteClient } = await import('../lite/LiteClient.js');
 const { dispatch } = await import('../lite/protocol/incoming.js');
 const { captureBaseInterfaces, resetBaseInterfaces } = await import('../lite/interfaces.js');
@@ -275,7 +278,113 @@ for (const kind of ['browser', 'lite'] as const) {
     });
 }
 
+for (const kind of ['browser', 'lite'] as const) {
+    test(`${kind} correlates a combat target's zero health with new zone items`, () => {
+        const player = new ClientPlayer();
+        const npc = new ClientNpc();
+        npc.type = { id: 179, name: 'Black knight', op: kind === 'lite' ? ['Talk-to'] : ['Attack'] } as never;
+        npc.routeX[0] = 50;
+        npc.routeZ[0] = 51;
+        npc.faceEntity = 32768 + 9;
+        player.faceEntity = 25;
+        const events: import('../../../../sdk/gameplay-events.js').GameplayEvent[] = [];
+        const gameplay = new GameplayEvents(batch => { events.push(...batch.events); }, { player, hp: 42 },
+            id => id === 618 ? 'Coins' : null);
+        const client = Object.assign(kind === 'browser' ? Object.create(Client.prototype) : {}, {
+            gameplayEvents: gameplay, npc: [], localPlayer: player, selfSlot: 9,
+            npcCount: 1, npcIds: [25], entityUpdateIds: [], entityRemovalIds: [], cycle: { value: 1 },
+            mapBuildBaseX: 3200, mapBuildBaseZ: 3200, zoneUpdateX: 48, zoneUpdateZ: 48, minusedlevel: 0,
+            groundObj: Array.from({ length: 2 }, () => Array.from({ length: 104 }, () => [])),
+            locChanges: new LinkList(), world: { clearZoneOverlay() {} }, showObject() {}, activate() {}
+        });
+        client.npc[25] = npc;
+        const receive = (opcode: number, bytes: number[]) => {
+            const packet = new Packet(Uint8Array.from(bytes));
+            if (kind === 'lite') dispatch(client, opcode, packet, bytes.length);
+            else if (opcode === ServerProt.NPC_INFO) client.getNpcPos(packet, bytes.length);
+            else client.zonePacket(packet, opcode);
+        };
+        const tick = (value: number) => gameplay.observe(value, { player, hp: 42 });
+        // Visible count 1, mask-only update, then the 14-bit NPC terminator.
+        const health = (value: number) => [1, 0x9f, 0xff, 0x80, NpcUpdate.HITMARK, 8, 1, value, 42];
+        receive(ServerProt.NPC_INFO, health(8));
+        tick(1);
+        expect(events).toHaveLength(0);
+
+        // The player can stop facing the NPC before the lethal update is decoded.
+        player.faceEntity = -1;
+        receive(ServerProt.OBJ_ADD, [0x23, 0x02, 0x6a, 0, 1]);
+        receive(ServerProt.NPC_INFO, health(0));
+        tick(2);
+        receive(ServerProt.NPC_INFO, health(0));
+        receive(ServerProt.OBJ_COUNT, [0x23, 0x02, 0x6a, 0, 1, 0, 3]);
+        receive(ServerProt.OBJ_REVEAL, [0x23, 0, 20, 0, 1, 0, 10]);
+        receive(ServerProt.OBJ_ADD, [0x24, 0, 30, 0, 1]);
+        client.minusedlevel = 1;
+        receive(ServerProt.OBJ_ADD, [0x23, 0, 40, 0, 1]);
+        tick(3);
+        client.minusedlevel = 0;
+        gameplay.resetGroundZone(3248, 3248, 0);
+        receive(ServerProt.OBJ_ADD, [0x23, 0, 50, 0, 1]);
+        tick(4);
+        tick(5);
+        tick(6);
+        expect(events).toMatchObject([
+            { type: 'npc.target_died', tick: 2, sequence: 1, npcId: 179, npcIndex: 25, npcName: 'Black knight', x: 3250, z: 3251, level: 0 },
+            { type: 'loot.appeared', tick: 6, sequence: 2, deathSequence: 1, x: 3250, z: 3251, level: 0,
+                items: [{ itemId: 618, quantity: 3, name: 'Coins' }] }
+        ]);
+        expect(events).toHaveLength(2);
+    });
+}
+
+test('uses fresh zero health and skips loot when a second observed death shares the tile', () => {
+    const player = new ClientPlayer();
+    const first = new ClientNpc();
+    const other = new ClientNpc();
+    for (const npc of [first, other]) {
+        npc.type = { id: 179, name: 'Black knight', op: ['Attack'] } as never;
+        npc.totalHealth = 42;
+        npc.faceEntity = 32768 + 9;
+    }
+    player.faceEntity = 25;
+    const events: import('../../../../sdk/gameplay-events.js').GameplayEvent[] = [];
+    const gameplay = new GameplayEvents(batch => { events.push(...batch.events); }, { player, hp: 42 });
+    gameplay.observeNpc(first, 25, false, first.faceEntity, player, 9, 3200, 3200, 0);
+    gameplay.observe(1, { player, hp: 42 });
+    expect(events).toHaveLength(0);
+    gameplay.observeNpc(first, 25, true, first.faceEntity, player, 9, 3200, 3200, 0);
+    gameplay.observeGroundItem(3200, 3200, 0, 618, 1);
+    gameplay.observe(2, { player, hp: 42 });
+    gameplay.observeNpc(other, 26, true, other.faceEntity, player, 9, 3200, 3200, 0);
+    for (let tick = 3; tick <= 8; tick++) gameplay.observe(tick, { player, hp: 42 });
+    expect(events.map(event => event.type)).toEqual(['npc.target_died']);
+});
+
 describe('browser game tick publication', () => {
+    test('local gameplay events keep all decoded hits and publish independently of the gateway', () => {
+        const player = new ClientPlayer();
+        const batches: import('../../../../sdk/gameplay-events.js').GameplayEventBatch[] = [];
+        const gameplayEvents = new GameplayEvents(batch => { batches.push(batch); }, { player, hp: 42 });
+        const overlay = Object.assign(Object.create(BotOverlay.prototype), {
+            gameplayEvents,
+            gateway: { isConnected: () => false },
+            client: { getGameplayEventState: () => ({ player, hp: 0 }) },
+            serverTick: 10
+        }) as InstanceType<typeof BotOverlay>;
+        for (let i = 0; i < 6; i++) player.addHitmark(55, 1, 7);
+        expect(player.damageValues.filter(value => value > 0)).toHaveLength(4);
+        overlay['onGameTick']();
+        overlay['onGameTick']();
+        expect(batches).toHaveLength(1);
+        expect(batches[0]!.through).toBe(7);
+        expect(batches[0]!.events).toEqual([
+            ...Array.from({ length: 6 }, (_, i) => ({ type: 'player.damage_taken', tick: 11, damage: 7, sequence: i + 1 })),
+            { type: 'player.died', tick: 11, sequence: 7 }
+        ]);
+        gameplayEvents.close();
+    });
+
     test('a managed observer receives the same state as the gateway', () => {
         const state = { tick: 8, inGame: true };
         const observed: unknown[] = [];
